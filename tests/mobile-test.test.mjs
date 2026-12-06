@@ -10,7 +10,7 @@ const bundle = resolve('dist/action.cjs');
 const marker = 'synthetic-ci-key';
 const title = 'Opening settings <b>stops</b> the app';
 
-async function run(t, { status, fail = 'true', unauthorized = false, pending = false, extension = 'apk' }) {
+async function run(t, { status, fail = 'true', unauthorized = false, pending = false, extension = 'apk', returnedId = 'mobile-123', displayOrigin = '' }) {
   const dir = await mkdtemp(join(tmpdir(), 'zof-mobile-action-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const appName = 'sample build.' + extension;
@@ -29,10 +29,10 @@ async function run(t, { status, fail = 'true', unauthorized = false, pending = f
       const form = await new Response(Buffer.concat(bytes), { headers: req.headers }).formData();
       const file = form.get('file');
       requests[0].push(file.name, Buffer.from(await file.arrayBuffer()), form.getAll('goal'));
-      res.writeHead(201).end(JSON.stringify({ runId: 'mobile-123', url: '/mobile-tests/mobile-123' }));
+      res.writeHead(201).end(JSON.stringify({ runId: 'mobile-123', url: displayOrigin + '/mobile-tests/mobile-123' }));
     } else {
       const outcome = pending && requests.length === 2 ? 'running' : status;
-      res.end(JSON.stringify({ status: outcome, findings: outcome === 'failed' ? [{ title }] : [] }));
+      res.end(JSON.stringify({ runId: returnedId, status: outcome, findings: outcome === 'failed' ? [{ title }] : [] }));
     }
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -62,7 +62,7 @@ async function run(t, { status, fail = 'true', unauthorized = false, pending = f
     assert.deepEqual(requests[0].slice(3), [appName, contents, ['goal one', 'goal two']]);
     assert.ok(requests.length >= 2);
     assert.deepEqual(requests.slice(1), Array(requests.length - 1).fill(['GET', '/api/v1/mobile-tests/mobile-123', 'Bearer ' + marker]));
-    assert.ok(summary.includes(origin + '/mobile-tests/mobile-123'));
+    assert.ok(summary.includes((displayOrigin || origin) + '/mobile-tests/mobile-123'));
   }
   return { code, summary, output, log };
 }
@@ -79,14 +79,14 @@ test('AAB issues can be advisory while a passing run succeeds', async t => {
   const advisory = await run(t, { status: 'failed', fail: 'false', extension: 'aab' });
   assert.equal(advisory.code, 0, advisory.log);
   assert.match(advisory.summary, /Issues found/);
-  const clean = await run(t, { status: 'passed' });
+  const clean = await run(t, { status: 'passed', displayOrigin: 'https://console.example.com' });
   assert.equal(clean.code, 0, clean.log);
   assert.equal(clean.output, 'result=pass\n');
   assert.match(clean.summary, /No issues found/);
 });
 
 test('an incomplete run, cancellation or rejected credential fails even in advisory mode', async t => {
-  for (const opts of [{ status: 'error' }, { status: 'cancelled' }, { unauthorized: true }]) {
+  for (const opts of [{ status: 'error' }, { status: 'cancelled' }, { status: 'passed', returnedId: 'wrong' }, { unauthorized: true }]) {
     const result = await run(t, { ...opts, fail: 'false' });
     assert.equal(result.code, 2, result.log);
     assert.equal(result.output, 'result=unknown\n');

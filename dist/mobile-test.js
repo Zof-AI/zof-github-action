@@ -10,13 +10,9 @@ const outcomes = {
     error: { label: "Couldn't check", result: 'unknown' },
     cancelled: { label: "Couldn't check", result: 'unknown' },
 };
-function consoleOrigin() {
-    const url = new URL(process.env.ZOF_CONSOLE_URL || 'https://console.zof.ai');
+function safeConsoleUrl(url) {
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-    if (url.username || url.password || (url.protocol !== 'https:' && !(local && url.protocol === 'http:'))) {
-        throw new MobileError('Use an HTTPS Zof console URL, or HTTP on loopback for local testing.');
-    }
-    return url.origin;
+    return !url.username && !url.password && (url.protocol === 'https:' || (local && url.protocol === 'http:'));
 }
 async function uploadBody() {
     const input = process.env['INPUT_APP-PATH'];
@@ -30,8 +26,8 @@ async function uploadBody() {
         throw new MobileError('The build must be a regular file inside the workspace.');
     }
     const info = await fsPromises.stat(file);
-    if (!info.isFile() || info.nlink !== 1 || info.size === 0 || info.size > 300 * 1024 * 1024) {
-        throw new MobileError('The build must be a non-empty regular APK or AAB of up to 300 MiB.');
+    if (!info.isFile() || info.size === 0 || info.size > 300_000_000) {
+        throw new MobileError('The build must be a non-empty regular APK or AAB of up to 300 MB.');
     }
     const body = new FormData();
     body.append('file', await openAsBlob(file), mobilePath.basename(file));
@@ -58,10 +54,12 @@ async function mobileRequest(url, key, body) {
     }
     return response.json();
 }
-async function waitForReport(url, key) {
+async function waitForReport(endpoint, runId, key) {
     for (;;) {
-        const report = await mobileRequest(url, key);
-        if (['queued', 'preparing', 'running', 'reporting'].includes(report?.status)) {
+        const report = await mobileRequest(endpoint + '/' + encodeURIComponent(runId), key);
+        if (report?.runId !== runId)
+            throw new MobileError('The console returned a different run.');
+        if (['queued', 'preparing', 'running', 'reporting'].includes(report.status)) {
             await pollDelay(5000);
             continue;
         }
@@ -84,19 +82,21 @@ export async function mobileTest() {
         const key = process.env.ZOF_API_KEY;
         if (!key?.trim())
             throw new MobileError('Set ZOF_API_KEY to the company CI credential.');
-        const origin = consoleOrigin();
-        const endpoint = origin + '/api/v1/mobile-tests';
+        const consoleUrl = new URL(process.env.ZOF_CONSOLE_URL || 'https://console.zof.ai');
+        if (!safeConsoleUrl(consoleUrl))
+            throw new MobileError('Use an HTTPS Zof console URL, or HTTP on loopback for local testing.');
+        const endpoint = consoleUrl.origin + '/api/v1/mobile-tests';
         const created = await mobileRequest(endpoint, key, await uploadBody());
         if (typeof created?.runId !== 'string' || !/^[A-Za-z0-9_-]+$/.test(created.runId) || !created.url || typeof created.url !== 'string') {
             throw new MobileError('The console returned an invalid run reference.');
         }
-        const consoleLink = new URL(created.url, origin);
-        if (consoleLink.origin !== origin || consoleLink.username || consoleLink.password) {
+        const consoleLink = new URL(created.url, consoleUrl.origin);
+        if (!safeConsoleUrl(consoleLink) || consoleLink.pathname !== '/mobile-tests/' + created.runId || consoleLink.search || consoleLink.hash) {
             throw new MobileError('The console returned an invalid run link.');
         }
         link = consoleLink.href;
         console.log('Zof mobile test: ' + link);
-        ({ status, titles } = await waitForReport(endpoint + '/' + encodeURIComponent(created.runId), key));
+        ({ status, titles } = await waitForReport(endpoint, created.runId, key));
     }
     catch (error) {
         detail = error instanceof MobileError ? error.message : 'Check the build path and connectivity to the Zof console.';
