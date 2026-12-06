@@ -1,10 +1,22 @@
-name: Zof local change verification
-description: Inspect changed source with offline static checks and emit portable evidence, JSON, Markdown and SARIF.
+name: Zof verification
+description: Verify changed source locally or test an Android build through the Zof console.
 author: Zof AI
 branding:
   icon: shield
   color: blue
 inputs:
+  mode:
+    description: Select local verification (verify) or hosted Android testing (mobile-test)
+    default: verify
+  app-path:
+    description: APK or AAB in the workspace to upload in mobile-test mode
+    required: false
+  goals:
+    description: Optional mobile test goals, one per line
+    required: false
+  fail-on-issues:
+    description: Fail the mobile test step when Zof finds issues
+    default: 'true'
   path:
     description: Checked-out repository path
     default: .
