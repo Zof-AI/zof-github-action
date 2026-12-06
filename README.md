@@ -57,7 +57,7 @@ jobs:
       - name: Build the APK
         run: ./gradlew :app:assembleDebug
       - name: Test the APK with Zof
-        uses: Zof-AI/zof-github-action@f00c062e5df1a95f882441b9ef1e60000d20904b
+        uses: Zof-AI/zof-github-action@333466caa3ea0f923a2050e3067beb551424cbeb
         env:
           ZOF_API_KEY: ${{ secrets.ZOF_API_KEY }}
         with:
