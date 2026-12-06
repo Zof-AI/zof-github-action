@@ -1,6 +1,6 @@
 # Zof GitHub Action
 
-Run offline static checks on pull-request changes, then inspect portable evidence, JSON, Markdown and SARIF reports. The bundled runtime never installs or executes checked-out application code, never uses a token and never uploads source. Use the versioned GitHub Action reference below. Completed workflow runs and release assets provide the execution evidence for each version.
+The default `verify` mode runs offline static checks on pull-request changes and produces evidence, JSON, Markdown and SARIF. The `mobile-test` mode uploads an Android build to your Zof console and reports the emulator test results in the job summary.
 
 <!-- ZOF_RELEASE_INSTALL_START -->
 ## Install from GitHub source
@@ -24,11 +24,58 @@ The bootstrap downloads only the exact versioned dependency assets from [GitHub 
 
 Use Node 22 or 24. Use the GitHub source installation above, then `npm run build` and `npm test`. `action.yml` uses the committed `dist/action.cjs` bundle with the Node24 GitHub Actions runtime. Never reference source-only files as an action release.
 
-## Workflow examples
+## Static verification workflows
 
 Three complete examples in `examples/` cover JavaScript, TypeScript and Python pull requests. They reference `Zof-AI/zof-github-action@v0.1.2`. The version tag is protected against changes; an exact reviewed release commit SHA may also be used. They do not run PR package scripts, use `pull_request_target`, receive production secrets or grant write permissions. Use `actions/upload-artifact` with `if: always()` and the action output to retain reports even when verification fails.
 
-Inputs: `path` (checkout), `base` (baseline revision), `head` (optional exact candidate revision), `fail_on` (default high; info/low/medium/high/critical). The checkout must equal an explicit head and be clean. Outputs: `result` and `evidence-directory`. The evidence directory is created exclusively under runner temporary storage. A safe job summary is appended automatically. Exit 0 means completed check, 1 means configured finding and 2 means invalid/incomplete input. Optional hosted credentials are neither required nor read.
+Inputs: `path` (checkout), `base` (baseline revision), `head` (optional exact candidate revision), `fail_on` (default high; info/low/medium/high/critical). The checkout must equal an explicit head and be clean. Outputs: `result` and `evidence-directory`. The evidence directory is created exclusively under runner temporary storage. A safe job summary is appended automatically. Exit 0 means completed check, 1 means configured finding and 2 means invalid/incomplete input. Static verification runs offline without credentials.
+
+## Test an Android build on push
+
+Enable Mobile tests for your Zof company. Run `zof auth login` with a company account authorized to start mobile tests, then store its CLI bearer token as the GitHub Actions secret `ZOF_API_KEY`. Set the secret on the test step. The default console is `https://console.zof.ai`. You can set `ZOF_CONSOLE_URL` for your own console.
+
+```yaml
+name: Android mobile test
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+
+jobs:
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build the APK
+        run: ./gradlew :app:assembleDebug
+      - name: Test the APK with Zof
+        uses: Zof-AI/zof-github-action@333466caa3ea0f923a2050e3067beb551424cbeb
+        env:
+          ZOF_API_KEY: ${{ secrets.ZOF_API_KEY }}
+        with:
+          mode: mobile-test
+          app-path: app/build/outputs/apk/debug/app-debug.apk
+          goals: |
+            Create a note and save it.
+            Open the saved note.
+          fail-on-issues: 'true'
+```
+
+Set `app-path` to the APK or AAB produced by your build. Each non-empty line in `goals` becomes a separate goal. Omit `goals` for free exploration. The action prints the console link when the run starts and waits for a result. The job summary includes the outcome, finding titles and a link to the run.
+
+| Outcome | `result` output | Step exit |
+| --- | --- | --- |
+| No issues found | `pass` | 0 |
+| Issues found | `fail` | 1 by default, or 0 with `fail-on-issues: 'false'` |
+| Couldn't check, including cancellation or a rejected upload | `unknown` | 2 |
 
 ## Security and branch protection
 
@@ -36,6 +83,6 @@ Use GitHub-hosted runners for untrusted contributions, `contents: read`, disable
 
 The action emits reports; uploading SARIF requires a separately authorized code-scanning workflow with appropriate permissions. This action does not request those permissions. SARIF output uses local relative paths and does not fetch references. The package includes a generated third-party license inventory for its runtime bundle. See SECURITY.md, CONTRIBUTING.md and docs/RELEASE.md. Built independently for https://zof.ai; Licensed under [Apache-2.0](LICENSE).
 
-## Filesystem and Git boundaries
+## Static verification filesystem and Git boundaries
 
 Filesystem operations use bounded, directory-relative descriptors on Linux/macOS with Python 3.10 or newer. Symlinks, hard-linked inputs, special files and traversal are rejected. Open descriptors remain attached to the original directory when names change. File contents can still change during a read or snapshot; this is not an atomic filesystem snapshot. Windows filesystem operations fail closed; in-memory JSON validation and analysis do not require the file helper. Git reads use a private bounded snapshot: 256 MiB total, 32 MiB per source/object file, 50,000 entries and 64 directory levels. Repository hooks/configuration are not used; local `.git/info/exclude` and `.git/info/attributes` are preserved. External Git metadata, object alternates, grafts, sparse-checkout metadata, linked worktrees and submodules are unsupported. Limits and unsupported metadata cause an explicit error or incomplete result.

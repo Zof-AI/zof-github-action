@@ -8,6 +8,6 @@ Before releasing a new version, inspect source and Git history, dependency licen
 
 The GitHub Action uses the committed `dist/action.cjs` bundle. Publish an immutable version tag, retain its exact commit SHA, and validate a real workflow using that reference. This repository is distributed as a GitHub Action, not an npm package.
 
-After publication, retrieve assets anonymously, verify their checksums, install in a clean project, and execute documented examples. Check every intended distribution channel separately. Missing or unrun acceptance is not a pass. Hosted Zof integration remains unavailable until an approved public contract and real service acceptance exist.
+After publication, retrieve assets anonymously, verify their checksums, install in a clean project, and execute documented examples. Check every intended distribution channel separately. Missing or unrun acceptance is not a pass. For a release with mobile-test mode, run it against the console with an Android build. Record the exit status and check the finding titles and run link in the workflow summary.
 
 CI targets Node 22/24 on Linux/macOS. File operations require Python 3.10 or newer and fail closed on Windows; in-memory JSON operations remain portable. Only completed jobs establish platform verification. Docker acceptance runs on Linux; editor acceptance exercises a real VS Code host.
