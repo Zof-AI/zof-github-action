@@ -56,7 +56,7 @@
     "esbuild": "0.28.2"
   },
   "dependencies": {
-    "@zof-ai/cli": "0.1.2",
+    "@zof-ai/cli": "0.2.2",
     "@zof-ai/evidence-spec": "0.1.1"
   },
   "private": true
