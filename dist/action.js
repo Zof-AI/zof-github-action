@@ -3,11 +3,22 @@ import { join, resolve, dirname, basename } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { safeWriteFiles, safeAppendFile } from '@zof-ai/evidence-spec';
 import { verify, artifacts, markdown } from './index.js';
+import { mobileTest } from './mobile-test.js';
 async function appendRunnerFile(path, text) {
     if (path)
         await safeAppendFile(dirname(resolve(path)), basename(path), text);
 }
 async function main() {
+    const mode = process.env.INPUT_MODE || 'verify';
+    if (mode === 'mobile-test') {
+        const run = await mobileTest();
+        await appendRunnerFile(process.env.GITHUB_STEP_SUMMARY, run.summary);
+        await appendRunnerFile(process.env.GITHUB_OUTPUT, `result=${run.result}\n`);
+        process.exitCode = run.exitCode;
+        return;
+    }
+    if (mode !== 'verify')
+        throw new Error('INVALID_MODE');
     const root = resolve(process.env.INPUT_PATH || process.env.GITHUB_WORKSPACE || '.');
     const base = process.env.INPUT_BASE || undefined;
     const head = process.env.INPUT_HEAD || undefined;
