@@ -17,6 +17,9 @@ inputs:
   fail-on-issues:
     description: Fail the mobile test step when Zof finds issues
     default: 'true'
+  timeout-seconds:
+    description: Longest wait for a mobile test result, in seconds (1 to 21600). A run still going after it ends the step as Couldn't check
+    default: '1800'
   path:
     description: Checked-out repository path
     default: .

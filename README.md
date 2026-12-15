@@ -57,7 +57,7 @@ jobs:
       - name: Build the APK
         run: ./gradlew :app:assembleDebug
       - name: Test the APK with Zof
-        uses: Zof-AI/zof-github-action@333466caa3ea0f923a2050e3067beb551424cbeb
+        uses: Zof-AI/zof-github-action@main
         env:
           ZOF_API_KEY: ${{ secrets.ZOF_API_KEY }}
         with:
@@ -69,13 +69,15 @@ jobs:
           fail-on-issues: 'true'
 ```
 
-Set `app-path` to the APK or AAB produced by your build. Each non-empty line in `goals` becomes a separate goal. Omit `goals` for free exploration. The action prints the console link when the run starts and waits for a result. The job summary includes the outcome, finding titles and a link to the run.
+Mobile-test mode is newer than `v0.1.2`, so the example uses `@main`. Pin the first version tag that includes it once it is released.
+
+Set `app-path` to the APK or AAB produced by your build. Each non-empty line in `goals` becomes a separate goal. Omit `goals` for free exploration. The action prints the console link when the run starts and waits for a result for up to `timeout-seconds` (default 1800). The job summary includes the outcome, finding titles and a link to the run. While waiting, a failed status read (a network error, HTTP 408, 429 or 5xx) is retried up to 3 times with backoff, honouring `Retry-After`. The upload itself is never retried.
 
 | Outcome | `result` output | Step exit |
 | --- | --- | --- |
 | No issues found | `pass` | 0 |
 | Issues found | `fail` | 1 by default, or 0 with `fail-on-issues: 'false'` |
-| Couldn't check, including cancellation or a rejected upload | `unknown` | 2 |
+| Couldn't check, including cancellation, a rejected upload, an unreachable console or a run still going at `timeout-seconds` | `unknown` | 2 |
 
 ## Security and branch protection
 

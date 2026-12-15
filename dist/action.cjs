@@ -221780,27 +221780,85 @@ async function uploadBody() {
 function escapeSummaryText(text) {
   return text.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
+var checking = /* @__PURE__ */ new Set(["queued", "building", "preparing", "running", "reporting"]);
+var pollMs = 5e3;
+var readRetries = 3;
+var defaultWaitSeconds = 1800;
+var maxWaitSeconds = 21600;
+var TransientError = class extends MobileError {
+  constructor(message, retryAfterMs2) {
+    super(message);
+    this.retryAfterMs = retryAfterMs2;
+  }
+  retryAfterMs;
+};
+function retryAfterMs(header) {
+  if (!header) return void 0;
+  if (/^\d{1,6}$/.test(header.trim())) return Number(header.trim()) * 1e3;
+  const at = Date.parse(header);
+  return Number.isNaN(at) ? void 0 : Math.max(0, at - Date.now());
+}
 async function mobileRequest(url, key, body) {
-  const response = await fetch(url, {
-    method: body ? "POST" : "GET",
-    body,
-    headers: { Authorization: "Bearer " + key },
-    redirect: "error",
-    signal: AbortSignal.timeout(body ? 10 * 6e4 : 3e4)
-  });
+  let response;
+  try {
+    response = await fetch(url, {
+      method: body ? "POST" : "GET",
+      body,
+      headers: { Authorization: "Bearer " + key },
+      redirect: "error",
+      signal: AbortSignal.timeout(body ? 10 * 6e4 : 3e4)
+    });
+  } catch (error) {
+    if (body) throw error;
+    throw new TransientError("Couldn't reach the Zof console.");
+  }
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     const code = typeof payload?.error === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(payload.error) ? " (" + payload.error + ")" : "";
-    throw new MobileError("Zof returned HTTP " + response.status + code + ".");
+    const message = "Zof returned HTTP " + response.status + code + ".";
+    if (response.status === 408 || response.status === 429 || response.status >= 500) {
+      throw new TransientError(message, retryAfterMs(response.headers.get("retry-after")));
+    }
+    throw new MobileError(message);
   }
   return response.json();
 }
-async function waitForReport(endpoint, runId, key) {
+function waitTimeoutSeconds() {
+  const raw = (process.env["INPUT_TIMEOUT-SECONDS"] || "").trim() || String(defaultWaitSeconds);
+  const seconds = /^\d{1,6}$/.test(raw) ? Number(raw) : NaN;
+  if (!(seconds >= 1 && seconds <= maxWaitSeconds)) {
+    throw new MobileError("timeout-seconds must be a whole number from 1 to " + maxWaitSeconds + ".");
+  }
+  return seconds;
+}
+function stillRunning(seconds) {
+  return new MobileError("The run did not finish within " + seconds + " seconds. It may still be running; open it in Zof to see the result.");
+}
+async function readWithRetries(url, key, deadline, seconds) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await mobileRequest(url, key);
+    } catch (error) {
+      if (!(error instanceof TransientError)) throw error;
+      if (attempt >= readRetries) {
+        throw new MobileError(error.message.replace(/\.$/, "") + " after " + readRetries + " retries. The run may still be going; open it in Zof to see the result.");
+      }
+      const delay = Math.max(1e3 * 2 ** attempt, error.retryAfterMs ?? 0);
+      if (Date.now() + delay >= deadline) throw stillRunning(seconds);
+      await (0, import_promises3.setTimeout)(delay);
+    }
+  }
+}
+async function waitForReport(endpoint, runId, key, seconds) {
+  const deadline = Date.now() + seconds * 1e3;
   for (; ; ) {
-    const report = await mobileRequest(endpoint + "/" + encodeURIComponent(runId), key);
+    const report = await readWithRetries(endpoint + "/" + encodeURIComponent(runId), key, deadline, seconds);
     if (report?.runId !== runId) throw new MobileError("The console returned a different run.");
-    if (["queued", "preparing", "running", "reporting"].includes(report.status)) {
-      await (0, import_promises3.setTimeout)(5e3);
+    if (checking.has(report.status)) {
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) throw stillRunning(seconds);
+      await (0, import_promises3.setTimeout)(Math.min(pollMs, remaining));
+      if (Date.now() >= deadline) throw stillRunning(seconds);
       continue;
     }
     if (typeof report?.status !== "string" || !Object.hasOwn(outcomes, report.status) || !Array.isArray(report.findings) || !report.findings.every((f) => f && typeof f === "object" && "title" in f && typeof f.title === "string")) {
@@ -221817,6 +221875,7 @@ async function mobileTest() {
   const failOnIssues = process.env["INPUT_FAIL-ON-ISSUES"] || "true";
   try {
     if (!["true", "false"].includes(failOnIssues)) throw new MobileError("fail-on-issues must be true or false.");
+    const waitSeconds = waitTimeoutSeconds();
     const key = process.env.ZOF_API_KEY;
     if (!key?.trim()) throw new MobileError("Set ZOF_API_KEY to the company CI credential.");
     const consoleUrl = new URL(process.env.ZOF_CONSOLE_URL || "https://console.zof.ai");
@@ -221832,7 +221891,7 @@ async function mobileTest() {
     }
     link = consoleLink.href;
     console.log("Zof mobile test: " + link);
-    ({ status, titles } = await waitForReport(endpoint, created.runId, key));
+    ({ status, titles } = await waitForReport(endpoint, created.runId, key, waitSeconds));
   } catch (error) {
     detail = error instanceof MobileError ? error.message : "Check the build path and connectivity to the Zof console.";
   }
